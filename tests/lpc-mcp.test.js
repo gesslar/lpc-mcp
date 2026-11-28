@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import path from "node:path"
-import {after, before, describe, it} from "node:test"
+import {after, afterEach, before, describe, it} from "node:test"
 import {fileURLToPath} from "node:url"
 import {Client} from "@modelcontextprotocol/sdk/client/index.js"
 import {StdioClientTransport} from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -11,6 +11,13 @@ const mudlib = path.resolve(here, "fixtures/mudlib")
 const valid = path.join(mudlib, "valid.c")
 const broken = path.join(mudlib, "broken.c")
 
+// The server writes URIs its own way, so compare the paths they point at.
+const samePath = value => {
+  const normal = path.normalize(value)
+
+  return process.platform === "win32" ? normal.toLowerCase() : normal
+}
+
 // Positions are 0-indexed, as the tools expect.
 const addDefinition = {line: 0, character: 4}
 const addCall = {line: 5, character: 14}
@@ -18,6 +25,7 @@ const addCall = {line: 5, character: 14}
 describe("lpc-mcp", () => {
   /** @type {Client} */
   let client
+  let serverLog = ""
 
   const call = async(name, args) => {
     const result = await client.callTool({name, arguments: args})
@@ -33,12 +41,26 @@ describe("lpc-mcp", () => {
     delete env.LPC_LSP_PATH
 
     client = new Client({name: "lpc-mcp-tests", version: "0.0.0"})
-    await client.connect(new StdioClientTransport({
+    const transport = new StdioClientTransport({
       command: process.execPath,
       args: [entry],
       env,
-      stderr: "ignore",
-    }))
+      stderr: "pipe",
+    })
+
+    transport.stderr.on("data", chunk => {
+      serverLog += chunk
+    })
+
+    await client.connect(transport)
+  })
+
+  // The server's log is the only clue when a test fails on another platform.
+  afterEach(t => {
+    if(!t.passed && serverLog) {
+      console.error(serverLog)
+      serverLog = ""
+    }
   })
 
   after(async() => {
@@ -90,7 +112,7 @@ describe("lpc-mcp", () => {
     // The server may answer with a Location or a LocationLink.
     const [{uri, range, targetUri, targetSelectionRange}] = locations
 
-    assert.equal(targetUri ?? uri, `file://${valid}`)
+    assert.equal(samePath(fileURLToPath(targetUri ?? uri)), samePath(valid))
     assert.equal((targetSelectionRange ?? range).start.line, addDefinition.line)
   })
 

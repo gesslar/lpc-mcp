@@ -10,7 +10,7 @@ import os from "os"
 import fs from "fs/promises"
 import {createHash} from "crypto"
 import {createRequire} from "module"
-import {fileURLToPath} from "url"
+import {fileURLToPath, pathToFileURL} from "url"
 import {Transform} from "stream"
 import pkg from "../package.json" with {type: "json"}
 
@@ -76,6 +76,24 @@ async function resolveBundledServer() {
     lspPath: path.join(link, "src", "server.js"),
     nodeArgs: ["--preserve-symlinks", "--preserve-symlinks-main"],
     env: {...process.env, NODE_PATH: nodePath},
+  }
+}
+
+/**
+ * Reduces a file URI to a key that is the same however the URI was written.
+ * The language server reports URIs in its own form (on Windows, a lower-case
+ * drive letter and an encoded colon), which would otherwise never match ours.
+ *
+ * @param {string} uri - A file URI
+ * @returns {string} A comparable key
+ */
+function uriKey(uri) {
+  try {
+    const filePath = path.normalize(fileURLToPath(uri))
+
+    return process.platform === "win32" ? filePath.toLowerCase() : filePath
+  } catch {
+    return uri
   }
 }
 
@@ -185,13 +203,13 @@ class LPCMCPServer {
     // Listen for diagnostic notifications
     this.lspConnection.onNotification("textDocument/publishDiagnostics", params => {
       console.error(`Received diagnostics for ${params.uri}: ${params.diagnostics.length} issues`)
-      this.diagnosticsCache.set(params.uri, params.diagnostics)
+      this.diagnosticsCache.set(uriKey(params.uri), params.diagnostics)
 
       // Resolve any pending waiter for this URI
-      const waiter = this.diagnosticsWaiters.get(params.uri)
+      const waiter = this.diagnosticsWaiters.get(uriKey(params.uri))
       if(waiter) {
         clearTimeout(waiter.timer)
-        this.diagnosticsWaiters.delete(params.uri)
+        this.diagnosticsWaiters.delete(uriKey(params.uri))
         waiter.resolve(params.diagnostics)
       }
     })
@@ -203,7 +221,7 @@ class LPCMCPServer {
 
     // Get workspace root from environment variable
     const workspaceRoot = process.env.LPC_WORKSPACE_ROOT || null
-    const rootUri = workspaceRoot ? `file://${workspaceRoot}` : null
+    const rootUri = workspaceRoot ? pathToFileURL(workspaceRoot).href : null
 
     console.error("Using workspace root:", rootUri)
 
@@ -244,7 +262,7 @@ class LPCMCPServer {
         textDocument: {uri},
       })
       this.openDocuments.delete(uri)
-      this.diagnosticsCache.delete(uri)
+      this.diagnosticsCache.delete(uriKey(uri))
     }
 
     // If we've reached the document limit, close the least recently used document
@@ -254,7 +272,7 @@ class LPCMCPServer {
         textDocument: {uri: lruUri},
       })
       this.openDocuments.delete(lruUri)
-      this.diagnosticsCache.delete(lruUri)
+      this.diagnosticsCache.delete(uriKey(lruUri))
     }
 
     await this.lspConnection.sendNotification("textDocument/didOpen", {
@@ -271,18 +289,18 @@ class LPCMCPServer {
   waitForDiagnostics(uri, timeoutMs = 5000) {
     // If we already have cached diagnostics from the notification firing
     // during ensureDocumentOpen, return them immediately
-    const cached = this.diagnosticsCache.get(uri)
+    const cached = this.diagnosticsCache.get(uriKey(uri))
     if(cached !== undefined) {
       return Promise.resolve(cached)
     }
 
     return new Promise(resolve => {
       const timer = setTimeout(() => {
-        this.diagnosticsWaiters.delete(uri)
-        resolve(this.diagnosticsCache.get(uri) || [])
+        this.diagnosticsWaiters.delete(uriKey(uri))
+        resolve(this.diagnosticsCache.get(uriKey(uri)) || [])
       }, timeoutMs)
 
-      this.diagnosticsWaiters.set(uri, {resolve, timer})
+      this.diagnosticsWaiters.set(uriKey(uri), {resolve, timer})
     })
   }
 
@@ -300,7 +318,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = `file://${file}`
+      const uri = pathToFileURL(file).href
 
       try {
         const fs = await import("fs/promises")
@@ -350,7 +368,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = `file://${file}`
+      const uri = pathToFileURL(file).href
 
       try {
         const fs = await import("fs/promises")
@@ -400,7 +418,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = `file://${file}`
+      const uri = pathToFileURL(file).href
 
       try {
         const fs = await import("fs/promises")
@@ -449,7 +467,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = `file://${file}`
+      const uri = pathToFileURL(file).href
 
       try {
         const fs = await import("fs/promises")
