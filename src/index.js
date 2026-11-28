@@ -41,18 +41,27 @@ async function resolveBundledServer() {
 
   await fs.mkdir(cacheDir, {recursive: true})
 
-  const current = await fs.readlink(link).catch(() => null)
+  // Create first and only look at what is there if that fails, so that two
+  // instances starting together never delete each other's link.
+  const realRoot = await fs.realpath(packageRoot)
 
-  if(current === null || path.resolve(cacheDir, current) !== packageRoot) {
-    await fs.rm(link, {recursive: true, force: true})
+  try {
+    await fs.symlink(packageRoot, link, "junction")
+  } catch(error) {
+    if(error.code !== "EEXIST") {
+      throw error
+    }
 
-    try {
-      await fs.symlink(packageRoot, link, "junction")
-    } catch(error) {
-      // Another instance may have created the same link in the meantime
-      if(error.code !== "EEXIST") {
-        throw error
-      }
+    const existing = await fs.realpath(link).catch(() => null)
+
+    // Replace only something that is verifiably not our link
+    if(existing !== realRoot) {
+      await fs.rm(link, {recursive: true, force: true})
+      await fs.symlink(packageRoot, link, "junction").catch(retryError => {
+        if(retryError.code !== "EEXIST") {
+          throw retryError
+        }
+      })
     }
   }
 
