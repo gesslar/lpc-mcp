@@ -58,7 +58,7 @@ describe("lpc-mcp", () => {
   // The server's log is the only clue when a test fails on another platform.
   afterEach(t => {
     if(!t.passed && serverLog) {
-      console.error(serverLog)
+      console.log(serverLog)
       serverLog = ""
     }
   })

@@ -214,6 +214,13 @@ class LPCMCPServer {
       }
     })
 
+    // The server reports its own failures as log messages; surface the errors
+    this.lspConnection.onNotification("window/logMessage", params => {
+      if(params.type === 1) {
+        console.error("LSP error:", params.message)
+      }
+    })
+
     // Start listening
     this.lspConnection.listen()
 
