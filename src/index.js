@@ -4,11 +4,71 @@ import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js"
 import {StdioServerTransport} from "@modelcontextprotocol/sdk/server/stdio.js"
 import * as z from "zod/v4"
 import {spawn} from "child_process"
-import * as rpc from "vscode-jsonrpc/node.js"
+import * as rpc from "vscode-jsonrpc/node"
 import path from "path"
-import {DirectoryObject} from "@gesslar/toolkit"
+import os from "os"
+import fs from "fs/promises"
+import {createHash} from "crypto"
+import {createRequire} from "module"
+import {fileURLToPath} from "url"
 import {Transform} from "stream"
 import pkg from "../package.json" with {type: "json"}
+
+/**
+ * Works out how to launch the LPC language server bundled in @lpc-lang/core.
+ *
+ * The server refuses to watch any file whose path contains "/node_modules/",
+ * which includes its own bundled efun definitions when it is installed from
+ * npm. Hover and diagnostics then come back empty. Until that is fixed
+ * upstream, run it through a symlink that lives outside node_modules and tell
+ * node to keep the symlink path instead of resolving it.
+ *
+ * @returns {Promise<{lspPath: string, nodeArgs: Array<string>, env: object}>} Launch details
+ */
+async function resolveBundledServer() {
+  const realPath = fileURLToPath(import.meta.resolve("@lpc-lang/core/src/server.js"))
+  const segment = `${path.sep}node_modules${path.sep}`
+
+  if(!realPath.includes(segment)) {
+    return {lspPath: realPath, nodeArgs: [], env: process.env}
+  }
+
+  const packageRoot = path.resolve(path.dirname(realPath), "..")
+  const cacheRoot = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache")
+  const cacheDir = path.join(cacheRoot, "lpc-mcp")
+  const hash = createHash("sha256").update(packageRoot).digest("hex").slice(0, 12)
+  const link = path.join(cacheDir, `core-${hash}`)
+
+  await fs.mkdir(cacheDir, {recursive: true})
+
+  const current = await fs.readlink(link).catch(() => null)
+
+  if(current === null || path.resolve(cacheDir, current) !== packageRoot) {
+    await fs.rm(link, {recursive: true, force: true})
+
+    try {
+      await fs.symlink(packageRoot, link, "junction")
+    } catch(error) {
+      // Another instance may have created the same link in the meantime
+      if(error.code !== "EEXIST") {
+        throw error
+      }
+    }
+  }
+
+  // Through the symlink the server can no longer find its own dependencies by
+  // walking up the directory tree, so hand node the real lookup chain.
+  const lookupPaths = createRequire(realPath).resolve.paths("vscode-uri") ?? []
+  const nodePath = [...lookupPaths, process.env.NODE_PATH]
+    .filter(Boolean)
+    .join(path.delimiter)
+
+  return {
+    lspPath: path.join(link, "src", "server.js"),
+    nodeArgs: ["--preserve-symlinks", "--preserve-symlinks-main"],
+    env: {...process.env, NODE_PATH: nodePath},
+  }
+}
 
 class LPCMCPServer {
   constructor() {
@@ -35,6 +95,8 @@ class LPCMCPServer {
 
   async startLSP() {
     let lspPath
+    let nodeArgs = []
+    let env = process.env
 
     // Check for debug mode
     const debugMode = process.env.LPC_DEBUG === "true" || process.env.LPC_DEBUG === "1"
@@ -50,29 +112,17 @@ class LPCMCPServer {
         console.error("DEBUG MODE: Using local development server relative to CWD:", lspPath)
       }
     } else {
-      // Find the latest LPC language server extension
-      const extensionsDir = new DirectoryObject(path.join(process.env.HOME, ".vscode/extensions"))
-      const {directories} = await extensionsDir.read("jlchmura.lpc-*")
-
-      if(directories.length === 0) {
-        throw new Error("LPC language server extension not found. Please install the jlchmura.lpc extension.")
-      }
-
-      // Sort by name to get the latest version (highest version number last)
-      const latestExtension = directories
-        .map(dir => dir.name)
-        .sort()
-        .reverse()[0]
-
-      lspPath = path.join(extensionsDir.path, latestExtension, "out/server/src/server.js")
+      // Use the LPC language server from the @lpc-lang/core dependency
+      ({lspPath, nodeArgs, env} = await resolveBundledServer())
     }
 
     console.error("Starting LPC Language Server from:", lspPath)
 
     // Spawn the LSP server
     // Redirect stderr to /dev/null to prevent log messages from contaminating JSON-RPC
-    this.lspProcess = spawn("node", [lspPath, "--stdio"], {
+    this.lspProcess = spawn("node", [...nodeArgs, lspPath, "--stdio"], {
       stdio: ["pipe", "pipe", "ignore"],
+      env,
     })
 
     this.lspProcess.on("error", err => {
