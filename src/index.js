@@ -214,10 +214,15 @@ class LPCMCPServer {
       }
     })
 
-    // The server reports its own failures as log messages; surface the errors
+    // The server reports its own failures as log messages; surface the errors,
+    // and everything else too when LPC_LSP_TRACE is set
+    const traceLsp = process.env.LPC_LSP_TRACE === "true" || process.env.LPC_LSP_TRACE === "1"
+
     this.lspConnection.onNotification("window/logMessage", params => {
       if(params.type === 1) {
         console.error("LSP error:", params.message)
+      } else if(traceLsp) {
+        console.error("LSP:", params.message.trimEnd())
       }
     })
 

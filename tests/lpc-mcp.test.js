@@ -34,7 +34,7 @@ describe("lpc-mcp", () => {
   }
 
   before(async() => {
-    const env = {...process.env, LPC_WORKSPACE_ROOT: mudlib}
+    const env = {...process.env, LPC_WORKSPACE_ROOT: mudlib, LPC_LSP_TRACE: "1"}
 
     // Always exercise the bundled server, whatever the caller's shell has set.
     delete env.LPC_DEBUG

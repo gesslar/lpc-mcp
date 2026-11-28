@@ -257,6 +257,7 @@ cat $LPC_WORKSPACE_ROOT/lpc-config.json
 | `LPC_WORKSPACE_ROOT` | Yes | Absolute path to your mudlib root (the directory containing `lpc-config.json`) |
 | `LPC_DEBUG` | No | Set to `true` or `1` to enable debug mode, which loads a local development build of the LPC language server instead of the bundled `@lpc-lang/core` one |
 | `LPC_LSP_PATH` | No | Absolute path to a custom `server.js` for the LPC language server. Only used when `LPC_DEBUG` is enabled. If not set, debug mode falls back to `out/server/src/server.js` relative to `process.cwd()` |
+| `LPC_LSP_TRACE` | No | Set to `true` or `1` to write every log message from the language server to stderr. Errors are always written |
 
 ### Debug Mode Example
 
