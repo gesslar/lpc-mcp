@@ -330,6 +330,7 @@ licenses:
 | [@lpc-lang/core](https://github.com/jlchmura/lpc-language-server) | MIT |
 | [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) | MIT |
 | [vscode-jsonrpc](https://github.com/Microsoft/vscode-languageserver-node) | MIT |
+| [vscode-uri](https://github.com/microsoft/vscode-uri) | MIT |
 | [zod](https://github.com/colinhacks/zod) | MIT |
 
 ### Note

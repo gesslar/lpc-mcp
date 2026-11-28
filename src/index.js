@@ -10,7 +10,8 @@ import os from "os"
 import fs from "fs/promises"
 import {createHash} from "crypto"
 import {createRequire} from "module"
-import {fileURLToPath, pathToFileURL} from "url"
+import {fileURLToPath} from "url"
+import {URI} from "vscode-uri"
 import {Transform} from "stream"
 import pkg from "../package.json" with {type: "json"}
 
@@ -77,6 +78,18 @@ async function resolveBundledServer() {
     nodeArgs: ["--preserve-symlinks", "--preserve-symlinks-main"],
     env: {...process.env, NODE_PATH: nodePath},
   }
+}
+
+/**
+ * Builds a file URI the way the language server does. The server only
+ * publishes diagnostics for a document whose URI matches its own form, which
+ * on Windows means a lower-case drive letter and an encoded colon.
+ *
+ * @param {string} filePath - An absolute file path
+ * @returns {string} The file URI
+ */
+function toUri(filePath) {
+  return URI.file(filePath).toString()
 }
 
 /**
@@ -233,7 +246,7 @@ class LPCMCPServer {
 
     // Get workspace root from environment variable
     const workspaceRoot = process.env.LPC_WORKSPACE_ROOT || null
-    const rootUri = workspaceRoot ? pathToFileURL(workspaceRoot).href : null
+    const rootUri = workspaceRoot ? toUri(workspaceRoot) : null
 
     console.error("Using workspace root:", rootUri)
 
@@ -330,7 +343,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = pathToFileURL(file).href
+      const uri = toUri(file)
 
       try {
         const fs = await import("fs/promises")
@@ -380,7 +393,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = pathToFileURL(file).href
+      const uri = toUri(file)
 
       try {
         const fs = await import("fs/promises")
@@ -430,7 +443,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = pathToFileURL(file).href
+      const uri = toUri(file)
 
       try {
         const fs = await import("fs/promises")
@@ -479,7 +492,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = pathToFileURL(file).href
+      const uri = toUri(file)
 
       try {
         const fs = await import("fs/promises")

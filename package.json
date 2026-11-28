@@ -49,6 +49,7 @@
     "@lpc-lang/core": "^1.1.60",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "vscode-jsonrpc": "^10.0.2",
+    "vscode-uri": "^3.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
