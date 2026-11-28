@@ -39,7 +39,6 @@
     "lint:fix": "eslint src/ --fix",
     "submit": "npm publish --access public --//registry.npmjs.org/:_authToken=\"${NPM_ACCESS_TOKEN}\"",
     "update": "npx -y npm-check-updates -u && npm install",
-    "pr": "gt submit -p --ai",
     "patch": "npm version patch",
     "minor": "npm version minor",
     "major": "npm version major"
