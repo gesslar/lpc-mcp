@@ -5,7 +5,7 @@
     "name": "gesslar",
     "url": "https://gesslar.dev"
   },
-  "version": "1.6.1",
+  "version": "1.7.0",
   "license": "0BSD",
   "homepage": "https://github.com/gesslar/lpc-mcp#readme",
   "repository": {
@@ -33,24 +33,29 @@
   },
   "scripts": {
     "start": "node src/index.js",
+    "test": "node --test",
     "types:build": "tsc -p tsconfig.types.json",
     "lint": "eslint src/",
     "lint:fix": "eslint src/ --fix",
     "submit": "npm publish --access public --//registry.npmjs.org/:_authToken=\"${NPM_ACCESS_TOKEN}\"",
-    "update": "npx npm-check-updates -u && npm install",
-    "pr": "gt submit -p --ai",
+    "update": "npx -y npm-check-updates -u && npm install",
     "patch": "npm version patch",
     "minor": "npm version minor",
     "major": "npm version major"
   },
   "dependencies": {
     "@gesslar/toolkit": "^6.0.3",
-    "@gesslar/uglier": "^2.4.1",
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "vscode-jsonrpc": "^10.0.0",
-    "zod": "^4.3.6"
+    "@gesslar/uglier": "^2.4.2",
+    "@lpc-lang/core": "^1.1.60",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "vscode-jsonrpc": "^10.0.2",
+    "vscode-uri": "^3.2.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "eslint": "^10.2.0"
+    "eslint": "^10.16.0"
+  },
+  "allowScripts": {
+    "@gesslar/toolkit@6.0.3": true
   }
 }

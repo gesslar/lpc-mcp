@@ -36,28 +36,18 @@ Node.js 20+ required:
 node --version  # Should be v20.0.0 or higher
 ```
 
-### 2. Install the LPC Language Server Extension
-
-The extension must be installed in VS Code (the server binary is bundled with it):
-
-```bash
-code --install-extension jlchmura.lpc
-```
-
-Verify installation:
-
-```bash
-ls ~/.vscode/extensions/jlchmura.lpc-*/out/server/src/server.js
-```
-
-### 3. Install Dependencies
+### 2. Install Dependencies
 
 ```bash
 cd /path/to/lpc-mcp
 npm install
 ```
 
-### 4. Create `lpc-config.json` in Your Mudlib
+This also installs the LPC language server, which ships on npm as
+[`@lpc-lang/core`](https://www.npmjs.com/package/@lpc-lang/core). VS Code and
+its LPC extension are not required.
+
+### 3. Create `lpc-config.json` in Your Mudlib
 
 The language server needs this config file at your mudlib root to understand includes, simul_efuns, etc.
 
@@ -235,10 +225,10 @@ LPC MCP Server running on stdio
 
 ### Server won't start
 
-**Check the LPC extension is installed:**
+**Check the LPC language server is installed:**
 
 ```bash
-code --list-extensions | grep jlchmura.lpc
+npm ls @lpc-lang/core
 ```
 
 **Check logs** (for Warp):
@@ -260,30 +250,14 @@ tail -f ~/.local/state/warp-terminal/mcp/*.log
 cat $LPC_WORKSPACE_ROOT/lpc-config.json
 ```
 
-### Extension version mismatch
-
-If the extension path doesn't match, update line 40 in `index.js`:
-
-```javascript
-const lspPath = path.join(
-  process.env.HOME,
-  ".vscode/extensions/jlchmura.lpc-VERSION/out/server/src/server.js"
-);
-```
-
-Find your version:
-
-```bash
-ls ~/.vscode/extensions/ | grep jlchmura.lpc
-```
-
 ## Environment Variables
 
 | Variable | Required | Description |
 | --- | --- | --- |
 | `LPC_WORKSPACE_ROOT` | Yes | Absolute path to your mudlib root (the directory containing `lpc-config.json`) |
-| `LPC_DEBUG` | No | Set to `true` or `1` to enable debug mode, which loads a local development build of the LPC language server instead of the installed VS Code extension |
+| `LPC_DEBUG` | No | Set to `true` or `1` to enable debug mode, which loads a local development build of the LPC language server instead of the bundled `@lpc-lang/core` one |
 | `LPC_LSP_PATH` | No | Absolute path to a custom `server.js` for the LPC language server. Only used when `LPC_DEBUG` is enabled. If not set, debug mode falls back to `out/server/src/server.js` relative to `process.cwd()` |
+| `LPC_LSP_TRACE` | No | Set to `true` or `1` to write every log message from the language server to stderr. Errors are always written |
 
 ### Debug Mode Example
 
@@ -353,8 +327,10 @@ licenses:
 | --- | --- |
 | [@gesslar/toolkit](https://github.com/gesslar/toolkit) | 0BSD |
 | [@gesslar/uglier](https://github.com/gesslar/uglier) | 0BSD |
+| [@lpc-lang/core](https://github.com/jlchmura/lpc-language-server) | MIT |
 | [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) | MIT |
 | [vscode-jsonrpc](https://github.com/Microsoft/vscode-languageserver-node) | MIT |
+| [vscode-uri](https://github.com/microsoft/vscode-uri) | MIT |
 | [zod](https://github.com/colinhacks/zod) | MIT |
 
 ### Note

@@ -4,11 +4,111 @@ import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js"
 import {StdioServerTransport} from "@modelcontextprotocol/sdk/server/stdio.js"
 import * as z from "zod/v4"
 import {spawn} from "child_process"
-import * as rpc from "vscode-jsonrpc/node.js"
+import * as rpc from "vscode-jsonrpc/node"
 import path from "path"
-import {DirectoryObject} from "@gesslar/toolkit"
+import os from "os"
+import fs from "fs/promises"
+import {createHash} from "crypto"
+import {createRequire} from "module"
+import {fileURLToPath} from "url"
+import {URI} from "vscode-uri"
 import {Transform} from "stream"
 import pkg from "../package.json" with {type: "json"}
+
+/**
+ * Works out how to launch the LPC language server bundled in @lpc-lang/core.
+ *
+ * The server refuses to watch any file whose path contains "/node_modules/",
+ * which includes its own bundled efun definitions when it is installed from
+ * npm. Hover and diagnostics then come back empty. Until that is fixed
+ * upstream, run it through a symlink that lives outside node_modules and tell
+ * node to keep the symlink path instead of resolving it.
+ *
+ * @returns {Promise<{lspPath: string, nodeArgs: Array<string>, env: object}>} Launch details
+ */
+async function resolveBundledServer() {
+  const realPath = fileURLToPath(import.meta.resolve("@lpc-lang/core/src/server.js"))
+  const segment = `${path.sep}node_modules${path.sep}`
+
+  if(!realPath.includes(segment)) {
+    return {lspPath: realPath, nodeArgs: [], env: process.env}
+  }
+
+  const packageRoot = path.resolve(path.dirname(realPath), "..")
+  const cacheRoot = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache")
+  const cacheDir = path.join(cacheRoot, "lpc-mcp")
+  const hash = createHash("sha256").update(packageRoot).digest("hex").slice(0, 12)
+  const link = path.join(cacheDir, `core-${hash}`)
+
+  await fs.mkdir(cacheDir, {recursive: true})
+
+  // Create first and only look at what is there if that fails, so that two
+  // instances starting together never delete each other's link.
+  const realRoot = await fs.realpath(packageRoot)
+
+  try {
+    await fs.symlink(packageRoot, link, "junction")
+  } catch(error) {
+    if(error.code !== "EEXIST") {
+      throw error
+    }
+
+    const existing = await fs.realpath(link).catch(() => null)
+
+    // Replace only something that is verifiably not our link
+    if(existing !== realRoot) {
+      await fs.rm(link, {recursive: true, force: true})
+      await fs.symlink(packageRoot, link, "junction").catch(retryError => {
+        if(retryError.code !== "EEXIST") {
+          throw retryError
+        }
+      })
+    }
+  }
+
+  // Through the symlink the server can no longer find its own dependencies by
+  // walking up the directory tree, so hand node the real lookup chain.
+  const lookupPaths = createRequire(realPath).resolve.paths("vscode-uri") ?? []
+  const nodePath = [...lookupPaths, process.env.NODE_PATH]
+    .filter(Boolean)
+    .join(path.delimiter)
+
+  return {
+    lspPath: path.join(link, "src", "server.js"),
+    nodeArgs: ["--preserve-symlinks", "--preserve-symlinks-main"],
+    env: {...process.env, NODE_PATH: nodePath},
+  }
+}
+
+/**
+ * Builds a file URI the way the language server does. The server only
+ * publishes diagnostics for a document whose URI matches its own form, which
+ * on Windows means a lower-case drive letter and an encoded colon.
+ *
+ * @param {string} filePath - An absolute file path
+ * @returns {string} The file URI
+ */
+function toUri(filePath) {
+  return URI.file(filePath).toString()
+}
+
+/**
+ * Reduces a file URI to a key that is the same however the URI was written.
+ * The language server reports URIs in its own form (on Windows, a lower-case
+ * drive letter and an encoded colon), which would otherwise never match ours.
+ *
+ * @param {string} uri - A file URI
+ * @returns {string} A comparable key
+ */
+function uriKey(uri) {
+  try {
+    const filePath = path.normalize(fileURLToPath(uri))
+
+    return process.platform === "win32" ? filePath.toLowerCase() : filePath
+  } catch {
+    return uri
+  }
+}
 
 class LPCMCPServer {
   constructor() {
@@ -35,6 +135,8 @@ class LPCMCPServer {
 
   async startLSP() {
     let lspPath
+    let nodeArgs = []
+    let env = process.env
 
     // Check for debug mode
     const debugMode = process.env.LPC_DEBUG === "true" || process.env.LPC_DEBUG === "1"
@@ -50,29 +152,17 @@ class LPCMCPServer {
         console.error("DEBUG MODE: Using local development server relative to CWD:", lspPath)
       }
     } else {
-      // Find the latest LPC language server extension
-      const extensionsDir = new DirectoryObject(path.join(process.env.HOME, ".vscode/extensions"))
-      const {directories} = await extensionsDir.read("jlchmura.lpc-*")
-
-      if(directories.length === 0) {
-        throw new Error("LPC language server extension not found. Please install the jlchmura.lpc extension.")
-      }
-
-      // Sort by name to get the latest version (highest version number last)
-      const latestExtension = directories
-        .map(dir => dir.name)
-        .sort()
-        .reverse()[0]
-
-      lspPath = path.join(extensionsDir.path, latestExtension, "out/server/src/server.js")
+      // Use the LPC language server from the @lpc-lang/core dependency
+      ({lspPath, nodeArgs, env} = await resolveBundledServer())
     }
 
     console.error("Starting LPC Language Server from:", lspPath)
 
     // Spawn the LSP server
     // Redirect stderr to /dev/null to prevent log messages from contaminating JSON-RPC
-    this.lspProcess = spawn("node", [lspPath, "--stdio"], {
+    this.lspProcess = spawn("node", [...nodeArgs, lspPath, "--stdio"], {
       stdio: ["pipe", "pipe", "ignore"],
+      env,
     })
 
     this.lspProcess.on("error", err => {
@@ -126,14 +216,26 @@ class LPCMCPServer {
     // Listen for diagnostic notifications
     this.lspConnection.onNotification("textDocument/publishDiagnostics", params => {
       console.error(`Received diagnostics for ${params.uri}: ${params.diagnostics.length} issues`)
-      this.diagnosticsCache.set(params.uri, params.diagnostics)
+      this.diagnosticsCache.set(uriKey(params.uri), params.diagnostics)
 
       // Resolve any pending waiter for this URI
-      const waiter = this.diagnosticsWaiters.get(params.uri)
+      const waiter = this.diagnosticsWaiters.get(uriKey(params.uri))
       if(waiter) {
         clearTimeout(waiter.timer)
-        this.diagnosticsWaiters.delete(params.uri)
+        this.diagnosticsWaiters.delete(uriKey(params.uri))
         waiter.resolve(params.diagnostics)
+      }
+    })
+
+    // The server reports its own failures as log messages; surface the errors,
+    // and everything else too when LPC_LSP_TRACE is set
+    const traceLsp = process.env.LPC_LSP_TRACE === "true" || process.env.LPC_LSP_TRACE === "1"
+
+    this.lspConnection.onNotification("window/logMessage", params => {
+      if(params.type === 1) {
+        console.error("LSP error:", params.message)
+      } else if(traceLsp) {
+        console.error("LSP:", params.message.trimEnd())
       }
     })
 
@@ -144,7 +246,7 @@ class LPCMCPServer {
 
     // Get workspace root from environment variable
     const workspaceRoot = process.env.LPC_WORKSPACE_ROOT || null
-    const rootUri = workspaceRoot ? `file://${workspaceRoot}` : null
+    const rootUri = workspaceRoot ? toUri(workspaceRoot) : null
 
     console.error("Using workspace root:", rootUri)
 
@@ -185,7 +287,7 @@ class LPCMCPServer {
         textDocument: {uri},
       })
       this.openDocuments.delete(uri)
-      this.diagnosticsCache.delete(uri)
+      this.diagnosticsCache.delete(uriKey(uri))
     }
 
     // If we've reached the document limit, close the least recently used document
@@ -195,7 +297,7 @@ class LPCMCPServer {
         textDocument: {uri: lruUri},
       })
       this.openDocuments.delete(lruUri)
-      this.diagnosticsCache.delete(lruUri)
+      this.diagnosticsCache.delete(uriKey(lruUri))
     }
 
     await this.lspConnection.sendNotification("textDocument/didOpen", {
@@ -212,18 +314,18 @@ class LPCMCPServer {
   waitForDiagnostics(uri, timeoutMs = 5000) {
     // If we already have cached diagnostics from the notification firing
     // during ensureDocumentOpen, return them immediately
-    const cached = this.diagnosticsCache.get(uri)
+    const cached = this.diagnosticsCache.get(uriKey(uri))
     if(cached !== undefined) {
       return Promise.resolve(cached)
     }
 
     return new Promise(resolve => {
       const timer = setTimeout(() => {
-        this.diagnosticsWaiters.delete(uri)
-        resolve(this.diagnosticsCache.get(uri) || [])
+        this.diagnosticsWaiters.delete(uriKey(uri))
+        resolve(this.diagnosticsCache.get(uriKey(uri)) || [])
       }, timeoutMs)
 
-      this.diagnosticsWaiters.set(uri, {resolve, timer})
+      this.diagnosticsWaiters.set(uriKey(uri), {resolve, timer})
     })
   }
 
@@ -241,7 +343,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = `file://${file}`
+      const uri = toUri(file)
 
       try {
         const fs = await import("fs/promises")
@@ -291,7 +393,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = `file://${file}`
+      const uri = toUri(file)
 
       try {
         const fs = await import("fs/promises")
@@ -341,7 +443,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = `file://${file}`
+      const uri = toUri(file)
 
       try {
         const fs = await import("fs/promises")
@@ -390,7 +492,7 @@ class LPCMCPServer {
         throw new Error("LSP not initialized")
       }
 
-      const uri = `file://${file}`
+      const uri = toUri(file)
 
       try {
         const fs = await import("fs/promises")
